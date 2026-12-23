@@ -311,6 +311,66 @@
     return 'https://www.google.com/search?q=' + encodeURIComponent('site:technogym.com ' + q);
   }
 
+
+  // ---- Fotos de máquina (guardadas solo en este dispositivo) ----
+  function machineImgKey(name){ return name.replace(/\s*\([^)]*\)\s*/g,'').trim(); }
+  function getMachineImgs(){ return getJSON('machineImgs', {}); }
+  function machineImagesUrl(name){
+    return 'https://www.google.com/search?tbm=isch&q=' + encodeURIComponent('technogym ' + machineImgKey(name));
+  }
+  function machineMediaHtml(name){
+    const imgs = getMachineImgs();
+    const k = machineImgKey(name);
+    const src = imgs[k];
+    const ek = encodeURIComponent(k);
+    const btn = 'display:inline-block;margin:8px 12px 0 0;font-size:12px;color:var(--brass);background:none;border:none;padding:0;cursor:pointer;text-decoration:underline;font-family:inherit;';
+    let h = '';
+    if(src) h += `<img src="${src}" alt="${k}" style="display:block;max-width:100%;max-height:260px;border-radius:10px;margin-top:10px;">`;
+    h += `<div>`;
+    if(isTechnogymMachine(name)){
+      h += `<a href="${technogymSearchUrl(name)}" target="_blank" rel="noopener" style="${btn}">Ver máquina ↗</a>`;
+      h += `<a href="${machineImagesUrl(name)}" target="_blank" rel="noopener" style="${btn}">Buscar fotos ↗</a>`;
+    }
+    h += `<button type="button" style="${btn}" onclick="pickMachineImg('${ek}')">${src ? 'Cambiar foto' : '📷 Añadir foto'}</button>`;
+    if(src) h += `<button type="button" style="${btn}" onclick="removeMachineImg('${ek}')">Quitar</button>`;
+    h += `</div>`;
+    return h;
+  }
+  window.pickMachineImg = function(ek){
+    const k = decodeURIComponent(ek);
+    const inp = document.createElement('input');
+    inp.type = 'file'; inp.accept = 'image/*';
+    inp.onchange = () => {
+      const f = inp.files && inp.files[0]; if(!f) return;
+      const rd = new FileReader();
+      rd.onload = () => {
+        const im = new Image();
+        im.onload = () => {
+          const max = 700, r = Math.min(1, max/Math.max(im.width, im.height));
+          const c = document.createElement('canvas');
+          c.width = Math.round(im.width*r); c.height = Math.round(im.height*r);
+          c.getContext('2d').drawImage(im, 0, 0, c.width, c.height);
+          const imgs = getMachineImgs();
+          imgs[k] = c.toDataURL('image/jpeg', 0.72);
+          setJSON('machineImgs', imgs);
+          render();
+        };
+        im.src = rd.result;
+      };
+      rd.readAsDataURL(f);
+    };
+    inp.click();
+  };
+  window.pickMachineImgIdx = function(d,e){
+    const nm = routine[d].exercises[e].name;
+    window.pickMachineImg(encodeURIComponent(machineImgKey(nm)));
+  };
+  window.removeMachineImg = function(ek){
+    const k = decodeURIComponent(ek);
+    const imgs = getMachineImgs(); delete imgs[k];
+    setJSON('machineImgs', imgs); render();
+  };
+
   let routine = null;
   let sessions = null;
   let draft = null;
@@ -585,7 +645,7 @@
           <span class="scheme">${schemeText}</span>
         </div>
         <div class="note">${s.note}</div>
-        ${tpl.info ? `<details class="howto"><summary></summary><p>${tpl.info}</p>${isTechnogymMachine(tpl.name) ? `<a href="${technogymSearchUrl(tpl.name)}" target="_blank" rel="noopener" style="display:inline-block;margin-top:8px;font-size:12px;color:var(--brass);">Ver máquina ↗</a>` : ''}</details>` : ''}
+        ${(tpl.info || getMachineImgs()[machineImgKey(tpl.name)]) ? `<details class="howto"><summary></summary><p>${tpl.info||''}</p>${machineMediaHtml(tpl.name)}</details>` : ''}
       </div>`;
     }).join('');
     return `<div class="hero-day">
@@ -649,7 +709,7 @@
           <div class="log-ex-title">${bodyIcon(ex.zone, 30, 50)}<span class="ex-name">${ex.name}</span></div>
           <button class="rm-ex" data-action="rm-ex" data-ex="${exIdx}">quitar</button>
         </div>
-        ${tplInfo ? `<details class="howto" style="margin:0 14px 10px;padding:0;border:none;"><summary></summary><p>${tplInfo}</p>${isTechnogymMachine(ex.name) ? `<a href="${technogymSearchUrl(ex.name)}" target="_blank" rel="noopener" style="display:inline-block;margin-top:8px;font-size:12px;color:var(--brass);">Ver máquina ↗</a>` : ''}</details>` : ''}
+        ${(tplInfo || getMachineImgs()[machineImgKey(ex.name)]) ? `<details class="howto" style="margin:0 14px 10px;padding:0;border:none;"><summary></summary><p>${tplInfo||''}</p>${machineMediaHtml(ex.name)}</details>` : ''}
         ${rows}
         <div class="add-set">
           ${controls}
@@ -959,6 +1019,11 @@
             </div>
             <button class="rm-rex" data-action="rm-rex" data-day="${dIdx}" data-ex="${eIdx}" style="align-self:flex-end;">✕</button>
           </div>
+          <textarea data-action="ex-field" data-field="info" data-day="${dIdx}" data-ex="${eIdx}" rows="2" placeholder="Cómo se hace (opcional)" style="width:100%;margin-top:8px;font-size:13px;">${ex.info||''}</textarea>
+          <div style="display:flex;align-items:center;gap:12px;margin-top:6px;">
+            ${getMachineImgs()[machineImgKey(ex.name)] ? `<img src="${getMachineImgs()[machineImgKey(ex.name)]}" style="height:44px;border-radius:6px;">` : ''}
+            <button type="button" class="btn-ghost" style="font-size:12px;padding:6px 10px;border:1px solid var(--steel);border-radius:8px;background:none;color:var(--brass);cursor:pointer;" onclick="pickMachineImgIdx(${dIdx},${eIdx})">${getMachineImgs()[machineImgKey(ex.name)] ? '📷 Cambiar foto' : '📷 Añadir foto'}</button>
+          </div>
         </div>`).join('');
       return `<div class="day-block">
         <div class="day-block-head">
@@ -1008,7 +1073,7 @@
     }
     const ex = routine[+t.dataset.day].exercises[+t.dataset.ex];
     const field = t.dataset.field;
-    if(field==='name' || field==='group') ex[field] = t.value;
+    if(field==='name' || field==='group' || field==='info') ex[field] = t.value;
     else ex[field] = Number(t.value) || 0;
     debouncedSave('routine', routine);
   }
