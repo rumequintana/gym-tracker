@@ -76,8 +76,8 @@
   .howto{ margin-top:12px; padding-top:12px; border-top:1px solid var(--steel); }
   .howto summary{ font-size:12px; color:var(--zone-core); cursor:pointer; list-style:none; font-weight:600; }
   .howto summary::-webkit-details-marker{ display:none; }
-  .howto summary::before{ content:"Cómo se hace"; }
-  .howto[open] summary::before{ content:"Cómo se hace"; }
+  .howto summary::before{ content:"Foto de la máquina"; }
+  .howto[open] summary::before{ content:"Foto de la máquina"; }
   .howto p{ font-size:13px; color:var(--text-dim); line-height:1.5; margin:8px 0 0; }
 
   .btn{
@@ -155,7 +155,10 @@
   .rex-name{ margin-bottom:6px; font-size:14px; }
   .rex-meta{ display:flex; gap:6px; align-items:flex-end; }
   .rex-field{ display:flex; flex-direction:column; }
-  .rex-meta select{ flex:1.4; font-size:12px; padding:8px 6px; }
+  .rex-meta select{ width:100%; min-width:0; font-size:13px; padding:8px 6px; }
+  .rex-meta .rex-field:first-child{ flex:1 1 auto; min-width:120px; }
+  .rex-meta .rex-field:not(:first-child){ flex:0 0 auto; }
+  .rex-meta .rex-num{ width:56px; }
   .rex-num{ width:46px; text-align:center; padding:8px 4px; flex-shrink:0; }
   .rex-meta .rm-rex{ background:none; border:none; color:var(--text-dim); font-size:16px; cursor:pointer; padding:4px 6px; flex-shrink:0; }
   .add-rex{ background:none; border:1px dashed var(--steel); color:var(--text-dim); border-radius:8px; padding:8px; width:100%; font-size:13px; cursor:pointer; margin-top:4px; }
@@ -313,10 +316,11 @@
 
 
   // ---- Fotos de máquina (guardadas solo en este dispositivo) ----
-  function machineImgKey(name){ return name.replace(/\s*\([^)]*\)\s*/g,'').trim(); }
+  function machineImgKey(name){ return (name||'').trim(); }
+  function machineSearchName(name){ return name.replace(/\s*\([^)]*\)\s*/g,'').trim(); }
   function getMachineImgs(){ return getJSON('machineImgs', {}); }
   function machineImagesUrl(name){
-    return 'https://www.google.com/search?tbm=isch&q=' + encodeURIComponent('technogym ' + machineImgKey(name));
+    return 'https://www.google.com/search?tbm=isch&q=' + encodeURIComponent('technogym ' + machineSearchName(name));
   }
   function machineMediaHtml(name){
     const imgs = getMachineImgs();
@@ -505,14 +509,19 @@
     }
     return null;
   }
-  function exerciseZone(name){
+  function getZoneOverrides(){ return getJSON('zoneOverrides', {}); }
+  function currentZone(e){ return exerciseZone(e.name, e.zone); }
+  function exerciseZone(name, storedZone){
+    const ov = getZoneOverrides()[name];
+    if(ov) return ov;
     const tpl = findTemplate(name);
     if(tpl) return tpl.group;
+    if(storedZone && storedZone!=='Otros') return storedZone;
     for(let i=sessions.length-1;i>=0;i--){
       const ex = sessions[i].exercises.find(e=>e.name===name);
       if(ex && ex.zone) return ex.zone;
     }
-    return "Otros";
+    return storedZone || "Otros";
   }
   function exerciseIsBodyweight(name){
     const tpl = findTemplate(name);
@@ -645,7 +654,7 @@
           <span class="scheme">${schemeText}</span>
         </div>
         <div class="note">${s.note}</div>
-        ${(tpl.info || getMachineImgs()[machineImgKey(tpl.name)]) ? `<details class="howto"><summary></summary><p>${tpl.info||''}</p>${machineMediaHtml(tpl.name)}</details>` : ''}
+        <details class="howto"><summary></summary>${machineMediaHtml(tpl.name)}</details>
       </div>`;
     }).join('');
     return `<div class="hero-day">
@@ -709,7 +718,7 @@
           <div class="log-ex-title">${bodyIcon(ex.zone, 30, 50)}<span class="ex-name">${ex.name}</span></div>
           <button class="rm-ex" data-action="rm-ex" data-ex="${exIdx}">quitar</button>
         </div>
-        ${(tplInfo || getMachineImgs()[machineImgKey(ex.name)]) ? `<details class="howto" style="margin:0 14px 10px;padding:0;border:none;"><summary></summary><p>${tplInfo||''}</p>${machineMediaHtml(ex.name)}</details>` : ''}
+        <details class="howto" style="margin:0 14px 10px;padding:0;border:none;"><summary></summary>${machineMediaHtml(ex.name)}</details>
         ${rows}
         <div class="add-set">
           ${controls}
@@ -725,7 +734,10 @@
         <select id="addExSelect"><option value="">Añadir ejercicio…</option>${options}<option value="__custom__">✏️ Otro ejercicio (escribir)…</option></select>
         <button class="btn btn-secondary" style="width:auto;padding:10px 14px;" data-action="add-ex">Añadir</button>
       </div>
-      <input type="text" id="addExCustomInput" placeholder="Nombre del ejercicio" style="display:none;margin:-10px 0 16px;">
+      <div id="addExCustomWrap" style="display:none;margin:-10px 0 16px;">
+        <input type="text" id="addExCustomInput" placeholder="Nombre del ejercicio" style="margin-bottom:8px;">
+        <select id="addExCustomZone">${ZONES.map(z=>`<option value="${z}">${zoneLabel(z)}</option>`).join('')}</select>
+      </div>
       <div class="btn-row">
         <button class="btn btn-ghost" data-action="discard">Descartar</button>
         <button class="btn btn-primary" data-action="save-session">Guardar entreno</button>
@@ -871,7 +883,7 @@
     sessions.forEach(s=>{
       const d = new Date(s.date+'T00:00:00');
       if(d < cutoff) return;
-      const zonesInSession = new Set((s.exercises||[]).map(e=>e.zone));
+      const zonesInSession = new Set((s.exercises||[]).map(currentZone));
       zonesInSession.forEach(z=>{ if(counts[z]!==undefined) counts[z]++; });
     });
     const max = Math.max(1, ...Object.values(counts));
@@ -901,7 +913,7 @@
     const ensure = d => { if(!dayData[d]) dayData[d] = { zones:new Set(), cardio:false, bw:false }; return dayData[d]; };
     sessions.forEach(s=>{
       const dt = ensure(s.date);
-      (s.exercises||[]).forEach(e=>dt.zones.add(e.zone));
+      (s.exercises||[]).forEach(e=>dt.zones.add(currentZone(e)));
     });
     cardio.forEach(c=>{ ensure(c.date).cardio = true; });
     bodyweight.forEach(b=>{ ensure(b.date).bw = true; });
@@ -997,13 +1009,34 @@
       <div class="chart-wrap"><h3>Historial</h3>${rows || '<p style="color:var(--text-dim);font-size:13px;">Sin registros todavía.</p>'}</div>`;
   }
 
+  function renderZoneFixer(){
+    const inRoutine = new Set();
+    routine.forEach(d=>d.exercises.forEach(e=>inRoutine.add(e.name)));
+    const names = allExerciseNames().filter(n=>!inRoutine.has(n));
+    if(!names.length) return '';
+    const ov = getZoneOverrides();
+    const rows = names.map(n=>{
+      const z = exerciseZone(n);
+      const opts = ZONES.concat(['Otros']).map(o=>`<option value="${o}" ${o===z?'selected':''}>${zoneLabel(o)}</option>`).join('');
+      return `<div style="display:flex;gap:8px;align-items:center;margin-bottom:8px;">
+        <span style="flex:1;font-size:13px;">${n}</span>
+        <select data-action="zone-override" data-name="${encodeURIComponent(n)}" style="flex:0 0 150px;margin:0;">${opts}</select>
+      </div>`;
+    }).join('');
+    return `<div class="day-block" style="margin-top:20px;">
+      <h3 style="font-size:16px;margin-bottom:6px;">Ejercicios del historial (fuera de la rutina)</h3>
+      <p style="font-size:13px;color:var(--text-dim);margin:0 0 10px;">Elige la zona de cada uno. Se aplica al calendario, al resumen por zonas y a Progreso, también con entrenos antiguos.</p>
+      ${rows}
+    </div>`;
+  }
+
   function renderRutina(){
     const blocks = routine.map((day, dIdx)=>{
       const rows = day.exercises.map((ex,eIdx)=>`
         <div class="rex-row">
           <input type="text" class="rex-name" value="${ex.name}" data-action="ex-field" data-field="name" data-day="${dIdx}" data-ex="${eIdx}">
           <div class="rex-meta">
-            <div class="rex-field" style="flex:1.3;">
+            <div class="rex-field">
               <span class="stepper-label">Zona</span>
               <select data-action="ex-field" data-field="group" data-day="${dIdx}" data-ex="${eIdx}">
                 ${ZONES.map(z=>`<option value="${z}" ${z===ex.group?'selected':''}>${z}</option>`).join('')}
@@ -1019,7 +1052,6 @@
             </div>
             <button class="rm-rex" data-action="rm-rex" data-day="${dIdx}" data-ex="${eIdx}" style="align-self:flex-end;">✕</button>
           </div>
-          <textarea data-action="ex-field" data-field="info" data-day="${dIdx}" data-ex="${eIdx}" rows="2" placeholder="Cómo se hace (opcional)" style="width:100%;margin-top:8px;font-size:13px;">${ex.info||''}</textarea>
           <div style="display:flex;align-items:center;gap:12px;margin-top:6px;">
             ${getMachineImgs()[machineImgKey(ex.name)] ? `<img src="${getMachineImgs()[machineImgKey(ex.name)]}" style="height:44px;border-radius:6px;">` : ''}
             <button type="button" class="btn-ghost" style="font-size:12px;padding:6px 10px;border:1px solid var(--steel);border-radius:8px;background:none;color:var(--brass);cursor:pointer;" onclick="pickMachineImgIdx(${dIdx},${eIdx})">${getMachineImgs()[machineImgKey(ex.name)] ? '📷 Cambiar foto' : '📷 Añadir foto'}</button>
@@ -1039,6 +1071,7 @@
       <button class="btn btn-ghost" data-action="strip-core-from-days" style="margin-top:10px;">Quitar Core de los demás días (ya tengo un día de Core)</button>
       <button class="btn btn-ghost" data-action="add-zone-exercises" style="margin-top:10px;">Añadir ejercicios nuevos de cada zona (Cruce de poleas, Lower Back, Leg Extension/Curl, Shoulder Press...)</button>
       <button class="btn btn-primary" data-action="apply-full-routine" style="margin-top:10px;">Poner la rutina completa lista (5 días × 8 ejercicios)</button>
+      ${renderZoneFixer()}
       <div class="day-block" style="margin-top:20px;">
         <h3 style="font-size:16px;margin-bottom:10px;">Sincronización con Google Sheets</h3>
         <p style="font-size:13px;color:var(--text-dim);margin:0 0 10px;">Pega aquí la URL de tu Apps Script para enviar cada entreno, peso y cardio a una hoja de cálculo, y para importar lo que se haya registrado desde otro dispositivo.</p>
@@ -1073,6 +1106,10 @@
     }
     const ex = routine[+t.dataset.day].exercises[+t.dataset.ex];
     const field = t.dataset.field;
+    if(field==='group'){
+      const ov = getZoneOverrides();
+      if(ov[ex.name]){ delete ov[ex.name]; setJSON('zoneOverrides', ov); }
+    }
     if(field==='name' || field==='group' || field==='info') ex[field] = t.value;
     else ex[field] = Number(t.value) || 0;
     debouncedSave('routine', routine);
@@ -1171,15 +1208,18 @@
     if(action==='add-ex'){
       const sel = document.getElementById('addExSelect');
       let name = sel.value;
+      let customZone = null;
       if(name==='__custom__'){
         const customInput = document.getElementById('addExCustomInput');
         name = customInput ? customInput.value.trim() : '';
+        const cz = document.getElementById('addExCustomZone');
+        customZone = cz ? cz.value : null;
       }
       if(!name) return;
       const tpl = findTemplate(name);
       const s = tpl ? suggestFor(tpl) : {weight:0, reps:10};
       draft.exercises.push({
-        name, zone: tpl ? tpl.group : exerciseZone(name),
+        name, zone: tpl ? tpl.group : (customZone || exerciseZone(name)),
         bodyweight: tpl ? !!tpl.bodyweight : false, unit: tpl ? (tpl.unit||'reps') : 'reps',
         sets:[], pendingWeight: s.weight||0, pendingReps: s.reps||10
       });
@@ -1397,7 +1437,9 @@
       return;
     }
     if(action==='add-rex'){
-      routine[+t.dataset.day].exercises.push({name:'Nuevo ejercicio', group:'Core', sets:3, reps:10, inc:2.5});
+      const dayEx = routine[+t.dataset.day].exercises;
+      const lastGroup = dayEx.length ? dayEx[dayEx.length-1].group : 'Pecho';
+      dayEx.push({name:'Nuevo ejercicio', group:lastGroup, sets:3, reps:10, inc:2.5});
       await setJSON('routine', routine); render(); return;
     }
     if(action==='rm-rex'){
@@ -1425,7 +1467,8 @@
     }
     if(e.target.id==='addExSelect'){
       const customInput = document.getElementById('addExCustomInput');
-      if(customInput) customInput.style.display = e.target.value==='__custom__' ? 'block' : 'none';
+      const wrap = document.getElementById('addExCustomWrap');
+      if(wrap) wrap.style.display = e.target.value==='__custom__' ? 'block' : 'none';
       return;
     }
     if(e.target.id==='cardioActivitySelect'){
@@ -1438,10 +1481,19 @@
       render();
       return;
     }
+    const zo = e.target.closest('[data-action="zone-override"]');
+    if(zo){
+      const ov = getZoneOverrides();
+      ov[decodeURIComponent(zo.dataset.name)] = zo.value;
+      setJSON('zoneOverrides', ov);
+      return;
+    }
     const t = e.target.closest('[data-action="ex-field"]');
     if(t && t.tagName==='SELECT'){
+      const y = window.scrollY;
       applyFieldEdit(t);
       render();
+      window.scrollTo(0, y);
     }
   }
 
