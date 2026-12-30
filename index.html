@@ -540,13 +540,26 @@
     return "reps";
   }
 
+  // Entrenos por zona: junta TODOS los ejercicios de la rutina de cada zona, estén en el día que estén.
+  function trainingDays(){
+    const out = [];
+    ZONES.forEach(z=>{
+      const seen = new Set(); const list = [];
+      routine.forEach(d=>d.exercises.forEach(e=>{
+        if(e.group===z && !seen.has(e.name)){ seen.add(e.name); list.push(e); }
+      }));
+      if(list.length) out.push({ name:z, exercises:list });
+    });
+    return out;
+  }
   function nextDay(){
-    if(!routine.length) return null;
-    if(!sessions.length) return routine[0];
+    const days = trainingDays();
+    if(!days.length) return null;
+    if(!sessions.length) return days[0];
     const last = sessions[sessions.length-1];
-    const idx = routine.findIndex(d=>d.name===last.dayName);
-    const nextIdx = idx===-1 ? 0 : (idx+1) % routine.length;
-    return routine[nextIdx];
+    const idx = days.findIndex(d=>d.name===last.dayName);
+    const nextIdx = idx===-1 ? 0 : (idx+1) % days.length;
+    return days[nextIdx];
   }
 
   function lastPerformance(name){
@@ -659,10 +672,10 @@
     }).join('');
     return `<div class="hero-day">
       <div class="kicker">Propuesta de hoy</div>
-      <h1>${day.name}</h1>
+      <h1>${zoneLabel(day.name)}</h1>
       <div class="sub">${sub}</div>
       ${cards}
-      <button class="btn btn-primary" data-action="start-proposed" data-day="${routine.indexOf(day)}">Empezar este entreno</button>
+      <button class="btn btn-primary" data-action="start-proposed" data-day="${day.name}">Empezar este entreno</button>
       <button class="btn btn-ghost" data-action="go-registrar">Elegir otro día de mi rutina</button>
       <button class="btn btn-ghost" data-action="go-cardio">¿Hoy toca cardio? Regístralo aquí</button>
     </div>`;
@@ -672,9 +685,9 @@
     if(cardioFormOpen) return renderCardioForm();
     if(!draft){
       const proposed = nextDay();
-      const dayButtons = routine.map(d=>{
+      const dayButtons = trainingDays().map(d=>{
         const isProposed = proposed && d.name===proposed.name;
-        return `<button class="btn ${isProposed?'btn-primary':'btn-secondary'}" data-action="start-proposed" data-day="${routine.indexOf(d)}">${d.name} · ${d.exercises.length} ejercicios${isProposed?' (propuesto)':''}</button>`;
+        return `<button class="btn ${isProposed?'btn-primary':'btn-secondary'}" data-action="start-proposed" data-day="${d.name}">${zoneLabel(d.name)} · ${d.exercises.length} ejercicios${isProposed?' (propuesto)':''}</button>`;
       }).join('');
       return `<div class="empty-state">
         <p>¿Qué entreno quieres registrar hoy?</p>
@@ -731,7 +744,7 @@
       <div class="kicker" style="color:var(--text-dim);font-size:13px;margin-bottom:14px;">${draft.dayName || 'Entreno libre'} · ${fmtDate(draft.date)}</div>
       ${blocks || '<p style="color:var(--text-dim);font-size:14px;">Añade un ejercicio para empezar.</p>'}
       <div class="add-ex-row">
-        <select id="loadDaySelect"><option value="">Cargar todos los ejercicios de un día de la rutina…</option>${routine.map((d,i)=>`<option value="${i}">${d.name} (${d.exercises.length})</option>`).join('')}</select>
+        <select id="loadDaySelect"><option value="">Cargar todos los ejercicios de una zona…</option>${trainingDays().map((d,i)=>`<option value="${i}">${zoneLabel(d.name)} (${d.exercises.length})</option>`).join('')}</select>
         <button class="btn btn-secondary" style="width:auto;padding:10px 14px;" data-action="load-day">Cargar</button>
       </div>
       <div class="add-ex-row">
@@ -1224,7 +1237,7 @@
     if(action==='load-day'){
       const sel = document.getElementById('loadDaySelect');
       if(!sel || sel.value==='') return;
-      const day = routine[+sel.value];
+      const day = trainingDays()[+sel.value];
       if(!day) return;
       const have = new Set(draft.exercises.map(e=>e.name));
       day.exercises.forEach(tpl=>{
@@ -1239,7 +1252,8 @@
     }
 
     if(action==='start-proposed'){
-      const day = routine[+t.dataset.day];
+      const day = trainingDays().find(d=>d.name===t.dataset.day);
+      if(!day) return;
       draft = { date: todayISO(), dayName: day.name,
         exercises: day.exercises.map(tpl=>{
           const s = suggestFor(tpl);
@@ -1554,6 +1568,12 @@
 
   async function init(){
     routine = await getJSON('routine', DEFAULT_ROUTINE);
+    // Corrección: ejercicios "Chest..." mal clasificados pasan a Pecho
+    let fixedChest = false;
+    routine.forEach(d=>d.exercises.forEach(e=>{
+      if(/chest/i.test(e.name) && e.group!=='Pecho'){ e.group='Pecho'; fixedChest = true; }
+    }));
+    if(fixedChest) await setJSON('routine', routine);
     sessions = await getJSON('sessions', []);
     draft = await getJSON('draft', null);
     bodyweight = await getJSON('bodyweight', []);
