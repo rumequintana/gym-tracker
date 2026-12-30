@@ -662,7 +662,7 @@
       <h1>${day.name}</h1>
       <div class="sub">${sub}</div>
       ${cards}
-      <button class="btn btn-primary" data-action="start-proposed" data-day="${day.name}">Empezar este entreno</button>
+      <button class="btn btn-primary" data-action="start-proposed" data-day="${routine.indexOf(day)}">Empezar este entreno</button>
       <button class="btn btn-ghost" data-action="go-registrar">Elegir otro día de mi rutina</button>
       <button class="btn btn-ghost" data-action="go-cardio">¿Hoy toca cardio? Regístralo aquí</button>
     </div>`;
@@ -674,7 +674,7 @@
       const proposed = nextDay();
       const dayButtons = routine.map(d=>{
         const isProposed = proposed && d.name===proposed.name;
-        return `<button class="btn ${isProposed?'btn-primary':'btn-secondary'}" data-action="start-proposed" data-day="${d.name}">${d.name}${isProposed?' (propuesto)':''}</button>`;
+        return `<button class="btn ${isProposed?'btn-primary':'btn-secondary'}" data-action="start-proposed" data-day="${routine.indexOf(d)}">${d.name} · ${d.exercises.length} ejercicios${isProposed?' (propuesto)':''}</button>`;
       }).join('');
       return `<div class="empty-state">
         <p>¿Qué entreno quieres registrar hoy?</p>
@@ -730,6 +730,10 @@
     return `<div>
       <div class="kicker" style="color:var(--text-dim);font-size:13px;margin-bottom:14px;">${draft.dayName || 'Entreno libre'} · ${fmtDate(draft.date)}</div>
       ${blocks || '<p style="color:var(--text-dim);font-size:14px;">Añade un ejercicio para empezar.</p>'}
+      <div class="add-ex-row">
+        <select id="loadDaySelect"><option value="">Cargar todos los ejercicios de un día de la rutina…</option>${routine.map((d,i)=>`<option value="${i}">${d.name} (${d.exercises.length})</option>`).join('')}</select>
+        <button class="btn btn-secondary" style="width:auto;padding:10px 14px;" data-action="load-day">Cargar</button>
+      </div>
       <div class="add-ex-row">
         <select id="addExSelect"><option value="">Añadir ejercicio…</option>${options}<option value="__custom__">✏️ Otro ejercicio (escribir)…</option></select>
         <button class="btn btn-secondary" style="width:auto;padding:10px 14px;" data-action="add-ex">Añadir</button>
@@ -1071,6 +1075,14 @@
       <button class="btn btn-ghost" data-action="strip-core-from-days" style="margin-top:10px;">Quitar Core de los demás días (ya tengo un día de Core)</button>
       <button class="btn btn-ghost" data-action="add-zone-exercises" style="margin-top:10px;">Añadir ejercicios nuevos de cada zona (Cruce de poleas, Lower Back, Leg Extension/Curl, Shoulder Press...)</button>
       <button class="btn btn-primary" data-action="apply-full-routine" style="margin-top:10px;">Poner la rutina completa lista (5 días × 8 ejercicios)</button>
+      <div class="day-block" style="margin-top:20px;">
+        <h3 style="font-size:16px;margin-bottom:6px;">Pasar la rutina a otro dispositivo</h3>
+        <p style="font-size:13px;color:var(--text-dim);margin:0 0 10px;">La rutina (ejercicios, zonas y descripciones) se guarda solo en cada dispositivo. Copia aquí y pega en el otro.</p>
+        <div class="btn-row">
+          <button class="btn btn-secondary" data-action="copy-routine">Copiar mi rutina</button>
+          <button class="btn btn-secondary" data-action="paste-routine">Pegar rutina</button>
+        </div>
+      </div>
       ${renderZoneFixer()}
       <div class="day-block" style="margin-top:20px;">
         <h3 style="font-size:16px;margin-bottom:10px;">Sincronización con Google Sheets</h3>
@@ -1186,9 +1198,48 @@
 
     if(action==='go-rutina'){ activeTab='rutina'; render(); return; }
 
+    if(action==='copy-routine'){
+      const txt = JSON.stringify({gymlogRoutine:1, routine, zoneOverrides:getZoneOverrides()});
+      try{ await navigator.clipboard.writeText(txt); alert('Rutina copiada. Ahora pégala en el otro dispositivo con "Pegar rutina".'); }
+      catch(err){ prompt('Copia este texto completo:', txt); }
+      return;
+    }
+    if(action==='paste-routine'){
+      let txt = '';
+      try{ txt = await navigator.clipboard.readText(); }catch(err){}
+      if(!txt || txt.indexOf('gymlogRoutine')<0) txt = prompt('Pega aquí el texto copiado con "Copiar mi rutina":') || '';
+      if(!txt) return;
+      try{
+        const o = JSON.parse(txt);
+        if(!o.gymlogRoutine || !Array.isArray(o.routine)) throw new Error('formato');
+        if(!confirm('Esto sustituirá la rutina de este dispositivo ('+o.routine.length+' días). ¿Continuar?')) return;
+        routine = o.routine;
+        await setJSON('routine', routine);
+        if(o.zoneOverrides) await setJSON('zoneOverrides', o.zoneOverrides);
+        render();
+      }catch(err){ alert('No he podido leer ese texto. Vuelve a copiarlo entero.'); }
+      return;
+    }
+
+    if(action==='load-day'){
+      const sel = document.getElementById('loadDaySelect');
+      if(!sel || sel.value==='') return;
+      const day = routine[+sel.value];
+      if(!day) return;
+      const have = new Set(draft.exercises.map(e=>e.name));
+      day.exercises.forEach(tpl=>{
+        if(have.has(tpl.name)) return;
+        const sg = suggestFor(tpl);
+        draft.exercises.push({ name: tpl.name, zone: tpl.group, bodyweight: !!tpl.bodyweight, unit: tpl.unit || 'reps',
+          sets:[], pendingWeight: sg.weight || 0, pendingReps: sg.reps });
+      });
+      if(!draft.dayName) draft.dayName = day.name;
+      await setJSON('draft', draft);
+      render(); return;
+    }
+
     if(action==='start-proposed'){
-      const dayName = t.dataset.day;
-      const day = routine.find(d=>d.name===dayName);
+      const day = routine[+t.dataset.day];
       draft = { date: todayISO(), dayName: day.name,
         exercises: day.exercises.map(tpl=>{
           const s = suggestFor(tpl);
