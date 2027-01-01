@@ -181,7 +181,7 @@
 <body>
 <div id="app">
   <header class="topbar">
-    <div class="word">Gym <span>Log</span> <small style="font-size:10px;color:var(--text-dim);font-weight:400;letter-spacing:0;">v30-zonas</small></div>
+    <div class="word">Gym <span>Log</span> <small style="font-size:10px;color:var(--text-dim);font-weight:400;letter-spacing:0;">v31-hoja</small></div>
     <div class="streak" id="streakBadge"></div>
   </header>
   <main id="main"><div class="loading">Cargando…</div></main>
@@ -1107,6 +1107,8 @@
           <button class="btn btn-primary" data-action="sync-all">Sincronizar todo</button>
         </div>
         <button class="btn btn-secondary" data-action="import-sheet" style="margin-top:10px;">Importar de la hoja</button>
+        <button class="btn btn-secondary" data-action="replace-from-sheet" style="margin-top:10px;">Sustituir mi historial por el de la hoja</button>
+        <p style="font-size:12px;color:var(--text-dim);margin:6px 0 0;">Para cuando hayas corregido nombres o zonas en la hoja. No toca tu rutina, tus fotos ni el entreno en curso.</p>
       </div>
       <div class="day-block" style="margin-top:16px;border-color:var(--accent-dim);">
         <h3 style="font-size:16px;margin-bottom:10px;color:var(--accent);">Vaciar la app en este dispositivo</h3>
@@ -1376,6 +1378,43 @@
       bodyweight.forEach(b=>pushRecord('bodyweight', { date:b.date, weight:b.weight }, 'bw:'+b.date+':'+b.weight));
       cardio.forEach(c=>pushRecord('cardio', { date:c.date, activity:c.activity, minutes:c.minutes, distance:c.distance, calories:c.calories, elevation:c.elevation||0, avgSpeed:c.avgSpeed||0, avgHR:c.avgHR||0, maxHR:c.maxHR||0 }, 'cardio:'+c.id));
       alert('Enviando lo que falte por sincronizar. Los registros que ya se enviaron antes no se duplican.');
+      return;
+    }
+
+    if(action==='replace-from-sheet'){
+      if(!syncUrl){ alert('Primero guarda la URL de Apps Script.'); return; }
+      const unsynced = sessions.filter(x=>!syncedKeys.has('session:'+x.id)).length
+        + cardio.filter(x=>!syncedKeys.has('cardio:'+x.id)).length;
+      if(!confirm('Esto sustituirá los entrenos, el peso y el cardio de este dispositivo por lo que hay en la hoja de Google.'
+        + (unsynced ? '\n\nOJO: hay '+unsynced+' registro(s) que aún no se han enviado a la hoja y se perderían. Cancela y pulsa antes "Sincronizar todo".' : '')
+        + '\n\nSe guarda una copia de seguridad por si acaso. ¿Continuar?')) return;
+      t.disabled = true; t.textContent = 'Descargando…';
+      try{
+        const data = await pullFromSheet();
+        if(!data || !Array.isArray(data.sessions) || !data.sessions.length){ throw new Error('La hoja no devuelve entrenos; no se cambia nada.'); }
+        await setJSON('backupHistorial', { at:new Date().toISOString(), sessions, bodyweight, cardio });
+        sessions = data.sessions.map(rs=>({ id:uid(), date:rs.date, dayName:rs.dayName, exercises:rs.exercises||[] }));
+        sessions.sort((a,b)=>a.date.localeCompare(b.date));
+        const bw = {}; (data.bodyweight||[]).forEach(r=>{ bw[r.date]=r.weight; });
+        bodyweight = Object.keys(bw).sort().map(d=>({ date:d, weight:bw[d] }));
+        cardio = (data.cardio||[]).map(rc=>({ id:uid(), date:rc.date, activity:rc.activity, minutes:rc.minutes, distance:rc.distance, calories:rc.calories,
+          elevation:rc.elevation||0, avgSpeed:rc.avgSpeed||0, avgHR:rc.avgHR||0, maxHR:rc.maxHR||0 }));
+        cardio.sort((a,b)=>a.date.localeCompare(b.date));
+        await setJSON('sessions', sessions);
+        await setJSON('bodyweight', bodyweight);
+        await setJSON('cardio', cardio);
+        syncedKeys = new Set();
+        sessions.forEach(x=>syncedKeys.add('session:'+x.id));
+        bodyweight.forEach(b=>syncedKeys.add('bw:'+b.date+':'+b.weight));
+        cardio.forEach(c=>syncedKeys.add('cardio:'+c.id));
+        await setJSON('syncedKeys', Array.from(syncedKeys));
+        alert('Listo: '+sessions.length+' entrenos, '+bodyweight.length+' pesos y '+cardio.length+' cardios cargados desde la hoja.');
+        render();
+      }catch(err){
+        console.error(err);
+        alert('No se ha cambiado nada. Detalle: ' + (err && err.message ? err.message : err));
+        render();
+      }
       return;
     }
 
